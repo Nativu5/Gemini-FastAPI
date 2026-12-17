@@ -141,6 +141,7 @@ CONTROL_TOKEN_RE = re.compile(r"\\?<\\?\|im\\?_(?:start|end)\\?\|\\?>", re.IGNOR
 CHATML_START_RE = re.compile(r"\\?<\\?\|im\\?_start\\?\|\\?>(\w+)\n?", re.IGNORECASE)
 CHATML_END_RE = re.compile(r"\\?<\\?\|im\\?_end\\?\|\\?>", re.IGNORECASE)
 COMMONMARK_UNESCAPE_RE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
+CODE_FENCE_RE = re.compile(r"(?P<fence>`{3,}).*?(?:(?P=fence)|\Z)", re.DOTALL)
 PARAM_FENCE_RE = re.compile(r"^(?P<fence>`{3,})(?P<tag>[A-Za-z0-9_+-]*)[ \t]*(?:\r?\n)?")
 MIME_SUBTYPE_UNSAFE_RE = re.compile(r"[^A-Za-z0-9._-]")
 TOOL_HINT_STRIPPED = TOOL_WRAP_HINT.strip()
@@ -231,8 +232,19 @@ def normalize_llm_text(s: str) -> str:
 
 
 def unescape_text(s: str) -> str:
-    """Remove CommonMark backslash escapes from LLM-generated text."""
-    return COMMONMARK_UNESCAPE_RE.sub(r"\1", s)
+    """Remove CommonMark backslash escapes from LLM-generated text.
+
+    Fenced code is left alone: nothing is escaped inside it, so a backslash there belongs to the
+    code, such as `\\.` in a regex or `\\"` in JSON. An unclosed fence runs to the end.
+    """
+    parts: list[str] = []
+    pos = 0
+    for fenced in CODE_FENCE_RE.finditer(s):
+        parts.append(COMMONMARK_UNESCAPE_RE.sub(r"\1", s[pos : fenced.start()]))
+        parts.append(fenced.group())
+        pos = fenced.end()
+    parts.append(COMMONMARK_UNESCAPE_RE.sub(r"\1", s[pos:]))
+    return "".join(parts)
 
 
 def strip_markdown_fence(s: str) -> str:
