@@ -953,6 +953,49 @@ def test_an_argument_is_kept_as_text_only_when_only_the_text_fits(param, value, 
     assert orjson.loads(calls[0].function.arguments) == {"p": expected}
 
 
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        # Backslash sequences inside a fence are the model's own text, not markdown escapes.
+        ("```python\nre.sub(r'\\.', '', s)\n```", {"p": "re.sub(r'\\.', '', s)"}),
+        ('```json\n{"msg": "say \\"hi\\""}\n```', {"o": {"msg": 'say "hi"'}}),
+        ('```json\n{"path": "C:\\\\tmp"}\n```', {"o": {"path": "C:\\tmp"}}),
+        # A bare value still loses the escapes Gemini adds to prose.
+        ("snake\\_case \\*name\\*", {"p": "snake_case *name*"}),
+    ],
+    ids=["fenced-regex", "fenced-json-quote", "fenced-json-backslash", "bare-markdown-escapes"],
+)
+def test_only_a_bare_argument_is_unescaped(block, expected):
+    name = "o" if "o" in expected else "p"
+    text = (
+        f"[ToolCalls][Call:f][CallParameter:{name}]\n{block}\n[/CallParameter][/Call][/ToolCalls]"
+    )
+    schema = {"type": "object", "properties": {"p": {"type": "string"}, "o": {"type": "object"}}}
+
+    _, calls = extract_tool_calls(
+        text, [FunctionTool(type="function", name="f", parameters=schema)]
+    )
+
+    assert orjson.loads(calls[0].function.arguments) == expected
+
+
+def test_structured_json_keeps_the_escapes_inside_its_fence():
+    """A string with a quote or a Windows path in it must still parse after the markdown unescape."""
+    raw = '```json\n{"a": "say \\"hi\\" in C:\\\\tmp"}\n```'
+
+    _, text, _ = process_llm_output(None, raw, _requirement(OBJECT_SCHEMA))
+
+    assert orjson.loads(text) == {"a": 'say "hi" in C:\\tmp'}
+
+
+def test_a_code_block_in_a_reply_keeps_its_backslashes():
+    raw = "Use \\*this\\*:\n```python\nre.sub(r'\\.', '', s)\n```\nand \\_that\\_."
+
+    _, text, _ = process_llm_output(None, raw, None)
+
+    assert text == "Use *this*:\n```python\nre.sub(r'\\.', '', s)\n```\nand _that_."
+
+
 def test_a_strict_tool_whose_schema_is_not_valid_is_not_enforced():
     """Not being able to check is this server's failure, not the model's."""
     schema = {"type": "object", "required": "city"}  # `required` must be a list
